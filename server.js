@@ -5,6 +5,10 @@ const app = express();
 app.use(express.urlencoded({ extended: false }));
 app.use(express.static(path.join(__dirname, "public")));
 
+// For the purposes of the assignment, limit accessible websites to "example.edu"
+// domain; in case of deployment of legitimate web application,
+// replace "example.edu" with standardized university webhost addresses
+const previewHosts = new Set(["example.edu"]);
 const saved = [
   {
     url: "https://example.edu/robotics",
@@ -37,18 +41,36 @@ app.get("/", (_req, res) => {
   res.sendFile(path.join(__dirname, "public", "index.html"));
 });
 
+app.get("/preview", (_req, res) => {
+  res.redirect("/");
+});
+
 app.post("/preview", async (req, res) => {
-  const url = String(req.body.url || "").trim();
-  if (!url) {
+  const rawUrl = String(req.body.url || "").trim();
+  let target;
+
+  try {
+    target = new URL(rawUrl);
+  } catch {
     return res.status(400).send(page("Paste a URL.", saved, null));
   }
+  
+  if (target.protocol !== "https:" ||
+    !previewHosts.has(target.hostname) ||
+    target.username ||
+    target.password ||
+    target.port
+  ) {
+    return res.status(400).send(page("That URL is not allowed.", saved, null));
+  }
+
   try {
-    const response = await fetch(url);
+    const response = await fetch(target, {redirect: "error", signal: AbortSignal.timeout(5000)});
     const body = await response.text();
-    const card = { url, ...extract(body), status: response.status };
-    res.send(page(null, saved, card));
-  } catch (err) {
-    res.status(502).send(page("Could not fetch that URL.", saved, null));
+    const card = { url: target.href, ...extract(body), status: response.status };
+    return res.send(page(null, saved, card));
+  } catch {
+    return res.status(502).send(page("Could not fetch that URL.", saved, null));
   }
 });
 
